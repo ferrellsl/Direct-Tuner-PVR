@@ -50,7 +50,7 @@ msgid "Hide copy-protected channels"
 msgstr ""
 
 msgctxt "#30010"
-msgid "Tuner IP address (only if it isn't found)"
+msgid "Tuner addresses (only if not found)"
 msgstr ""
 
 msgctxt "#30011"
@@ -106,5 +106,5 @@ msgid "Some ATSC 3.0 channels are encrypted and won't play in Kodi."
 msgstr ""
 
 msgctxt "#30110"
-msgid "The tuner is normally found automatically. Enter its address if it's on another subnet."
+msgid "Tuners are normally found automatically: HDHomeRun, and GT Media (the HDTV Mate stick's GT Media Tuner service, or the X1 app). Enter an address, such as 192.168.1.50 or 192.168.1.50:5004, for one on another subnet. Separate several with commas."
 msgstr ""

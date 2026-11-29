@@ -1,7 +1,12 @@
 # Direct Tuner PVR
 
-A Kodi add-on that watches and records TV straight from an HDHomeRun tuner on your network. You don't
-need NextPVR or any other server, and you don't need a SiliconDust DVR subscription.
+A Kodi add-on that watches and records TV straight from the tuners on your network: SiliconDust
+HDHomeRun, and GTMEDIA's ATSC 3.0 tuners. You don't need NextPVR or any other server, and you don't need
+a SiliconDust DVR subscription.
+
+**New in 21.3.0:** every tuner on your network works as one pool, including more than one HDHomeRun and
+GTMEDIA tuners alongside them. A channel that two tuners both receive can play from either. See
+[More than one tuner](#more-than-one-tuner).
 
 **This is a pre-release for testing.** Expect rough edges, and please [report problems](#reporting-a-problem).
 
@@ -16,7 +21,11 @@ Without the recorder, the add-on still records, but only while Kodi is open.
 ## What you need
 
 - Kodi 21 (Omega). The add-on won't load on other Kodi versions.
-- An HDHomeRun tuner on your network.
+- One or more tuners on your network, of either brand:
+  - **SiliconDust HDHomeRun**, any model.
+  - **GTMEDIA ATSC 3.0 tuners**: the HDTV Converter X1 running the GT Media Tuner app, or the HDTV Mate
+    USB stick plugged into a Windows PC running the GT Media Tuner service. GT Media Tuner, the free
+    software that puts these on your network, is coming soon as a separate download.
 - One of these:
 
 | Platform | How to get the add-on |
@@ -56,7 +65,7 @@ Standard Kodi can't decode AC-4 audio. If you want sound on ATSC 3.0 channels, i
 ### 1. Download the add-on
 
 Go to the [Releases page](https://github.com/ferrellsl/Direct-Tuner-PVR/releases) and download
-`pvr.directtuner-21.2.0.zip`. Don't unzip it.
+`pvr.directtuner-21.3.0.zip`. Don't unzip it.
 
 If an older version is installed, installing the new zip the same way replaces it and keeps your
 settings, timers and recordings.
@@ -136,7 +145,7 @@ Everything here is optional. Open the settings with **Configure**, as shown abov
 | **XMLTV guide file** | An optional guide file. See [Guide](#guide). |
 | **Timeshift size** | How much live TV is kept on disk for pausing and rewinding. About 2 GB holds 15 minutes of HD. 0 turns pausing off. Default 4 GB. |
 | **Hide copy-protected channels** | Hides DRM channels, which can't play. On by default. |
-| **Tuner IP address** | Only needed if the tuner isn't found, for example on another subnet. Enter an address like `192.168.1.50`. |
+| **Tuner addresses** | Only needed for a tuner that isn't found, for example on another subnet. Enter an address like `192.168.1.50`, or `192.168.1.50:5004` for a GT Media tuner. Separate several with commas. Tuners that are found automatically are still used. |
 
 ![The last of the settings](docs/images/08-settings-more.png)
 
@@ -232,6 +241,23 @@ Only install the recorder on one computer per tuner. If a Kodi doesn't find it, 
 subnet, set **Direct Tuner Recorder** to **Use this address** in the [settings](#settings) and enter the
 recorder computer's address.
 
+## More than one tuner
+
+The add-on finds every tuner on your network, HDHomeRun and GT Media alike, and uses them as one pool:
+
+- **One channel list.** A channel that more than one tuner receives appears once. Both brands number
+  ATSC 3.0 channels the same way (8.1 on ATSC 3.0 is 108.1), so the guide covers them all.
+- **Any tuner that has the channel can play it.** Live TV and recordings use the tuner with the most
+  room. If a tuner is busy or has no signal on that channel, the add-on tries the next one, so a second
+  antenna can be a real backup.
+- **A GT Media tuner can play several channels at once,** as long as they're on the same frequency (for
+  example 103.1 and 108.1 in Phoenix). Watching one while recording another uses one tuner.
+- **Some HDHomeRun 4K models receive only two ATSC 3.0 channels at once,** even with tuners free (the
+  CONNECT 4K is one). The add-on knows this and sends a third ATSC 3.0 channel to another tuner. For
+  models it doesn't know, it learns this the first time the tuner refuses.
+- **Recordings plan around all of it.** A timer is only marked as a conflict when no combination of
+  tuners can take it.
+
 ## Known limits
 
 - **Without [Direct Tuner Recorder](#recording-with-kodi-closed), recordings run only while Kodi is
@@ -247,7 +273,10 @@ recorder computer's address.
   past that point can land several seconds away from where you aimed.
 - **"No signal on this channel"** means the tuner couldn't lock on. It's a reception problem. ATSC 3.0
   usually needs a stronger signal than ATSC 1.0.
-- **One tuner device at a time.** If you have more than one, enter the address of the one to use.
+- **GT Media tuners receive ATSC 3.0 only,** and only the channels in their own scan. ATSC 1.0
+  channels need an HDHomeRun.
+- **The HDTV Mate stick is untested so far.** Everything GT Media has been tested with the HDTV
+  Converter X1.
 - **Network folders aren't tested yet.** On Windows a recordings folder on a network share should work,
   but a local drive is the safe choice for now. On Linux and Android, choose a local folder or one
   already mounted by the system; Kodi's own `smb://` locations won't work.

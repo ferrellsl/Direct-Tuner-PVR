@@ -74,6 +74,31 @@ static void TestLineup()
   CHECK(channels.size() == 1);
   CHECK(ParseLineup(R"([{"GuideNumber":"105.1","GuideName":"KPHO","DRM":1,"URL":"http://b"}])", false, channels));
   CHECK(channels.size() == 1 && channels[0].drm);
+
+  // GT Media lineups carry each channel's frequency; one channel from two devices merges.
+  std::vector<Channel> hdhr, gt;
+  CHECK(ParseLineup(R"([{"GuideNumber":"3.1","GuideName":"KTVK","VideoCodec":"MPEG2","URL":"http://h/3.1"},
+    {"GuideNumber":"108.1","GuideName":"KAET","VideoCodec":"HEVC","URL":"http://h/108.1"}])", true, hdhr));
+  CHECK(ParseLineup(R"([{"GuideNumber":"108.1","GuideName":"KAET*8","URL":"http://g/108.1","Frequency":599000000},
+    {"GuideNumber":"103.1","GuideName":"KTVK*3","URL":"http://g/103.1","Frequency":599000000}])", true, gt));
+  for (Channel& c : hdhr)
+    c.sources[0].deviceId = "HDHR";
+  for (Channel& c : gt)
+    c.sources[0].deviceId = "GT";
+  CHECK(gt[0].sources[0].freqKhz == 599000 && hdhr[0].sources[0].freqKhz == 0);
+  const std::vector<Channel> merged = MergeLineups({hdhr, gt});
+  CHECK(merged.size() == 3);
+  CHECK(merged[0].guideNumber == "3.1" && merged[0].sources.size() == 1);
+  CHECK(merged[1].guideNumber == "103.1" && merged[1].sources[0].deviceId == "GT");
+  CHECK(merged[2].guideNumber == "108.1" && merged[2].name == "KAET" && merged[2].sources.size() == 2);
+  CHECK(merged[2].sources[0].deviceId == "HDHR" && merged[2].sources[1].deviceId == "GT");
+  CHECK(merged[2].sources[1].url == "http://g/108.1");
+
+  DeviceInfo device;
+  device.model = "GTMEDIA-HDTVMATE";
+  CHECK(IsGtMedia(device));
+  device.model = "HDHR5-4K";
+  CHECK(!IsGtMedia(device));
 }
 
 static void TestXmltv()
@@ -239,6 +264,82 @@ static void TestConflicts()
   CHECK(timers[3].state == TimerState::Conflict);
 }
 
+// Two brands: an HDHomeRun with 2 tuners (every channel needs its own) and a GT Media tuner (one
+// tuner, every channel on its frequency at once).
+static void TestTwoBrands()
+{
+  auto channel = [](int uid, std::vector<ChannelSource> sources) {
+    Channel c;
+    c.uid = uid;
+    c.sources = std::move(sources);
+    return c;
+  };
+  TunerPool pool;
+  pool.SetDevices({{"HDHR", 2}, {"GT", 1}});
+  pool.SetChannels({channel(30001, {{"HDHR", "h", 0}}),                        // 3.1: HDHR only
+                    channel(50001, {{"HDHR", "h", 0}}),                        // 5.1
+                    channel(70001, {{"HDHR", "h", 0}}),                        // 7.1
+                    channel(1030001, {{"HDHR", "h", 0}, {"GT", "g", 599000}}),  // 103.1: both
+                    channel(1080001, {{"HDHR", "h", 0}, {"GT", "g", 599000}}),  // 108.1: both
+                    channel(1280001, {{"GT", "g", 557000}})});                  // 128.1: GT only
+  CHECK(pool.TunerCount() == 3);
+  // Two HDHR channels and two on 599 MHz: the GT tuner takes both 599 MHz channels.
+  CHECK(pool.CanReceiveTogether({30001, 50001, 1030001, 1080001}));
+  // Three HDHR-only channels need three HDHR tuners.
+  CHECK(!pool.CanReceiveTogether({30001, 50001, 70001}));
+  // 103.1 can move to the HDHR, freeing the GT tuner for 128.1.
+  CHECK(pool.CanReceiveTogether({30001, 1030001, 1280001}));
+  // But not with both HDHR tuners busy: 103.1 and 128.1 are on different GT frequencies.
+  CHECK(!pool.CanReceiveTogether({30001, 50001, 1030001, 1280001}));
+  CHECK(pool.CanReceiveTogether({1030001, 1080001, 1280001}));   // HDHR takes the 599 pair, or one of them
+
+  std::vector<Timer> timers = {MakeTimer(1, 30001, 100, 200), MakeTimer(2, 50001, 100, 200),
+                               MakeTimer(3, 1030001, 100, 200), MakeTimer(4, 1080001, 100, 200),
+                               MakeTimer(5, 1280001, 150, 250)};
+  MarkConflicts(timers, [&](const std::set<int>& c) { return pool.CanReceiveTogether(c); });
+  for (int i = 0; i < 4; ++i)
+    CHECK(timers[i].state == TimerState::Scheduled);
+  CHECK(timers[4].state == TimerState::Conflict);   // every tuner is busy from 150 to 200
+  timers[1].enabled = false;                         // 5.1 off: still 4 channels, 3 tuners
+  MarkConflicts(timers, [&](const std::set<int>& c) { return pool.CanReceiveTogether(c); });
+  CHECK(timers[4].state == TimerState::Conflict);
+  timers[0].enabled = false;                         // 3.1 off too: the HDHR takes 103.1 and 108.1
+  MarkConflicts(timers, [&](const std::set<int>& c) { return pool.CanReceiveTogether(c); });
+  CHECK(timers[4].state == TimerState::Scheduled);
+
+  // An HDHomeRun 4K: 4 tuners, ATSC 3.0 on 2. Three 3.0 channels need the GT Media tuner.
+  auto atsc3 = [&](int uid, std::vector<ChannelSource> sources) {
+    Channel c = channel(uid, std::move(sources));
+    c.atsc3 = true;
+    return c;
+  };
+  TunerPool mixed;
+  mixed.SetDevices({{"HDHR", 4, 2}, {"GT", 1}});
+  mixed.SetChannels({channel(30001, {{"HDHR", "h", 0}}), channel(50001, {{"HDHR", "h", 0}}),
+                     atsc3(1030001, {{"HDHR", "h", 0}, {"GT", "g", 599000}}),
+                     atsc3(1080001, {{"HDHR", "h", 0}, {"GT", "g", 599000}}),
+                     atsc3(1330001, {{"HDHR", "h", 0}, {"GT", "g", 599000}}),
+                     atsc3(1350001, {{"HDHR", "h", 0}}),
+                     atsc3(1280001, {{"HDHR", "h", 0}, {"GT", "g", 557000}})});
+  CHECK(mixed.CanReceiveTogether({1030001, 1080001, 1330001}));            // 2 on HDHR + GT
+  CHECK(mixed.CanReceiveTogether({30001, 50001, 1030001, 1350001}));       // 4 tuners, 2 of them 3.0
+  // GT carries the 599 MHz trio; 135.1 and 128.1 take the HDHR's two 3.0 tuners.
+  CHECK(mixed.CanReceiveTogether({1350001, 1280001, 1030001, 1080001, 1330001}));
+  CHECK(!mixed.CanReceiveTogether({1350001, 1280001, 1030001, 30001, 50001, 1330001, 1080001, 70001}));
+  TunerPool mixedNoGt;
+  mixedNoGt.SetDevices({{"HDHR", 4, 2}});
+  mixedNoGt.SetChannels({atsc3(1030001, {{"HDHR", "h", 0}}), atsc3(1080001, {{"HDHR", "h", 0}}),
+                         atsc3(1330001, {{"HDHR", "h", 0}}), channel(30001, {{"HDHR", "h", 0}})});
+  CHECK(mixedNoGt.CanReceiveTogether({1030001, 1080001, 30001}));
+  CHECK(!mixedNoGt.CanReceiveTogether({1030001, 1080001, 1330001}));       // a third 3.0 channel
+
+  // The old way still holds: one unnamed device, a tuner per channel.
+  TunerPool single;
+  single.SetTunerCount(2);
+  CHECK(single.CanReceiveTogether({30001, 50001}));
+  CHECK(!single.CanReceiveTogether({30001, 50001, 70001}));
+}
+
 static void TestTimeshift(const std::string& folder)
 {
   const std::string path = folder + "/ring.ts";
@@ -364,6 +465,7 @@ int main(int argc, char** argv)
   TestGuideMerge();
   TestSeries();
   TestConflicts();
+  TestTwoBrands();
   TestTimeshift(folder.string());
   TestStore(folder.string());
   for (int i = 1; i < argc; ++i)

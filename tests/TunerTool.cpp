@@ -9,6 +9,8 @@
 //   directtuner_tool record <ip> <guide number> <seconds> <out.ts>
 //   directtuner_tool share <ip> <guide number> <seconds>      watcher and recording, one tuner
 //   directtuner_tool preempt <ip> <seconds>                   recording takes a tuner from live TV
+//   directtuner_tool multi <ips|""> <seconds> <guide number>...  opens them all at once and shows
+//                                                    which device each one landed on
 
 #include "../src/core/Common.h"
 #include "../src/core/Device.h"
@@ -43,15 +45,27 @@ private:
   std::atomic<uint64_t> m_bytes{0};
 };
 
+std::vector<DeviceInfo> g_devices;
+
+// Every tuner device (ip: manual addresses), with the lineups merged.
 bool Connect(const char* ip, DeviceInfo& device, std::vector<Channel>& channels)
 {
   std::string error;
-  if (!FindDevice(ip ? ip : "", device, error))
+  if (!FindDevices(ip ? ip : "", g_devices, error))
   {
     std::printf("%s\n", error.c_str());
     return false;
   }
-  return FetchLineup(device, true, channels);
+  std::vector<std::vector<Channel>> lineups;
+  for (const DeviceInfo& d : g_devices)
+  {
+    std::vector<Channel> lineup;
+    if (FetchLineup(d, true, lineup))
+      lineups.push_back(std::move(lineup));
+  }
+  device = g_devices.front();
+  channels = MergeLineups(lineups);
+  return !channels.empty();
 }
 
 const Channel* FindChannel(const std::vector<Channel>& channels, const std::string& number)
@@ -71,6 +85,7 @@ void Sleep(int seconds)
 
 int main(int argc, char** argv)
 {
+  std::setvbuf(stdout, nullptr, _IONBF, 0);   // lines show up as they happen, even in a pipe
   NetInit();
   SetLogSink([](LogLevel, const std::string& text) { std::printf("log: %s\n", text.c_str()); });
 
@@ -84,8 +99,20 @@ int main(int argc, char** argv)
       std::printf("discovered %s\n", host.c_str());
     if (!Connect(argc > 2 ? argv[2] : nullptr, device, channels))
       return 1;
-    std::printf("%s %s %s tuners=%d channels=%d\n", device.friendlyName.c_str(), device.model.c_str(),
-                device.baseUrl.c_str(), device.tunerCount, static_cast<int>(channels.size()));
+    for (const DeviceInfo& d : g_devices)
+      std::printf("%s %s %s %s tuners=%d\n", d.id.c_str(), d.friendlyName.c_str(), d.model.c_str(),
+                  d.baseUrl.c_str(), d.tunerCount);
+    std::printf("channels=%d\n", static_cast<int>(channels.size()));
+    for (const Channel& channel : channels)
+    {
+      if (channel.sources.size() < 2)
+        continue;
+      std::printf("  %s %s:", channel.guideNumber.c_str(), channel.name.c_str());
+      for (const ChannelSource& source : channel.sources)
+        std::printf(" %s%s", source.deviceId.c_str(),
+                    source.freqKhz ? (" @" + std::to_string(source.freqKhz / 1000) + " MHz").c_str() : "");
+      std::printf("\n");
+    }
     return 0;
   }
 
@@ -93,7 +120,13 @@ int main(int argc, char** argv)
     return 1;
 
   TunerPool pool;
-  pool.SetTunerCount(device.tunerCount);
+  {
+    std::vector<TunerPool::DeviceTuners> tuners;
+    for (const DeviceInfo& d : g_devices)
+      tuners.push_back({d.id, d.tunerCount, KnownAtsc3Tuners(d)});
+    pool.SetDevices(tuners);
+    pool.SetChannels(channels);
+  }
   pool.SetPreemptHandler([](const Channel& channel) {
     std::printf("preempted live TV on %s\n", channel.guideNumber.c_str());
   });
@@ -118,6 +151,46 @@ int main(int argc, char** argv)
     lease.reset();
     std::fclose(file);
     std::printf("wrote %llu bytes\n", static_cast<unsigned long long>(sink->Bytes()));
+    return 0;
+  }
+
+  if (command == "multi" && argc >= 5)
+  {
+    std::vector<std::unique_ptr<TunerLease>> leases;
+    std::vector<std::shared_ptr<FileWriter>> sinks;
+    std::vector<std::string> opened;
+    for (int i = 4; i < argc; ++i)
+    {
+      // "rec:12.1" opens it as a recording, which may take a tuner from live TV.
+      const std::string arg = argv[i];
+      const bool recording = arg.rfind("rec:", 0) == 0;
+      const Channel* channel = FindChannel(channels, recording ? arg.substr(4) : arg);
+      if (!channel)
+      {
+        std::printf("%-6s not in the lineup\n", argv[i]);
+        continue;
+      }
+      TuneResult result;
+      auto lease = pool.Acquire(*channel, recording ? TunerUseKind::Recording : TunerUseKind::Live, result);
+      if (!lease)
+      {
+        std::printf("%-6s refused: %s\n", argv[i], TuneResultText(result).c_str());
+        continue;
+      }
+      auto sink = std::make_shared<FileWriter>(nullptr);
+      lease->Pump().AddSink(sink);
+      std::printf("%-6s on %s (tuners in use %d)\n", argv[i], pool.ActiveDevice(channel->uid).c_str(),
+                  pool.ActiveCount());
+      leases.push_back(std::move(lease));
+      sinks.push_back(sink);
+      opened.push_back(argv[i]);
+    }
+    Sleep(std::atoi(argv[3]));
+    for (size_t i = 0; i < sinks.size(); ++i)
+    {
+      leases[i]->Pump().RemoveSink(sinks[i]);
+      std::printf("%-6s %llu bytes\n", opened[i].c_str(), static_cast<unsigned long long>(sinks[i]->Bytes()));
+    }
     return 0;
   }
 

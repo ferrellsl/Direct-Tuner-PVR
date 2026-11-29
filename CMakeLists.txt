@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(pvr.directtuner LANGUAGES CXX VERSION 21.2.0)
+project(pvr.directtuner LANGUAGES CXX VERSION 21.3.0)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -56,7 +56,11 @@ add_executable(directtuner_tool tests/TunerTool.cpp)
 target_link_libraries(directtuner_tool PRIVATE directtuner_core)
 
 # Direct Tuner Recorder, the service. Desktop systems only; its source is published separately.
-if(NOT ANDROID AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/src/service)
+# On Linux it needs libcurl for https, and is skipped without it.
+if(NOT WIN32 AND NOT ANDROID)
+  find_package(CURL QUIET)
+endif()
+if(NOT ANDROID AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/src/service AND (WIN32 OR CURL_FOUND))
   get_target_property(CORE_SOURCES directtuner_core SOURCES)
   add_executable(DirectTunerRecorder
     ${CORE_SOURCES}
@@ -72,7 +76,7 @@ if(NOT ANDROID AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/src/service)
     set_target_properties(DirectTunerRecorder PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded")
   else()
     target_compile_definitions(DirectTunerRecorder PRIVATE _FILE_OFFSET_BITS=64)
-    target_link_libraries(DirectTunerRecorder PRIVATE Threads::Threads)
+    target_link_libraries(DirectTunerRecorder PRIVATE Threads::Threads CURL::libcurl)
   endif()
 endif()
 
