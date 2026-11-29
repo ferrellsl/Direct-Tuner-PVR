@@ -159,8 +159,9 @@ in progress; with it, recordings carry on, since the recorder makes them.
 
 ## Guide
 
-**With no setup,** the guide comes from SiliconDust through your tuner. It covers about 2 days and needs
-no subscription.
+**With no setup,** the guide comes from SiliconDust through your HDHomeRun. It covers about 2 days and
+needs no subscription. GT Media tuners have no built-in guide: with only a GT Media tuner, use an XMLTV
+file (see below).
 
 **With an XMLTV file,** choose the file in the settings if you already make one, for example with
 zap2xml. The file is used for every channel it covers, and the built-in guide fills in the rest. The
@@ -173,7 +174,9 @@ for this add-on. It combines 5 or more days of Gracenote listings, with descript
 with your tuner's own guide for the channels Gracenote misses, such as low-power stations and ATSC 3.0.
 Run it once a day and choose its `xmltv.xml` in the settings. OneGuide 1.1 adds `--signal`, which tests
 each station on every run and leaves out the ones your antenna can't reliably receive. Those stations
-then have no XMLTV listings; the add-on still lists them, using the built-in guide.
+then have no XMLTV listings; the add-on still lists them, using the built-in guide. OneGuide 1.2 also
+works without an HDHomeRun: with no tuner, or only a GT Media tuner, it builds the file from Gracenote
+alone.
 
 ![The TV guide](docs/images/10-guide.png)
 
